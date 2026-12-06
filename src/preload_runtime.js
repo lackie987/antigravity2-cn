@@ -4055,8 +4055,84 @@
         observedRoots.add(root);
     }
 
+    const CUSTOM_FONT_STYLE_ID = 'ag-cn-custom-font';
+    const CUSTOM_FONT_CSS = [
+        ":root, :host {",
+        "  --font-sans: 'Maple Mono NF CN', 'Maple Mono NF', -apple-system, BlinkMacSystemFont, sans-serif !important;",
+        "  --font-mono: 'Maple Mono NF CN', 'Maple Mono NF', ui-monospace, monospace !important;",
+        "  --editor-font-family: 'Maple Mono NF CN', 'Maple Mono NF', monospace !important;",
+        "}",
+        "html, body, button, input, textarea, select,",
+        "code, pre, kbd, samp,",
+        ".font-mono, .font-sans,",
+        ".monaco-editor, .monaco-editor .view-lines,",
+        ".cm-editor, .cm-scroller,",
+        ".xterm, .xterm *, .xterm-rows, .xterm-screen, .xterm-char-measure-element, .xterm-helper-textarea, .terminal {",
+        "  font-family: 'Maple Mono NF CN', 'Maple Mono NF', ui-monospace, monospace !important;",
+        "}"
+    ].join('\n');
+
+    // xterm.js 使用 Canvas/WebGL 渲染字形图集，仅靠 CSS 无法改变 ctx.font；
+    // 需在页面主世界（Main World）Hook CanvasRenderingContext2D.prototype.font。
+    function patchCanvasFontInWorld() {
+        if (typeof window === 'undefined' || window.__agCnCanvasFontPatched) return;
+        window.__agCnCanvasFontPatched = true;
+        const rewriteFont = (val) => {
+            if (typeof val !== 'string' || !val || /Maple Mono NF/i.test(val)) return val;
+            if (/Material|Google Symbols|codicon|KaTeX/i.test(val)) return val;
+            return val.replace(/(\b\d+(?:\.\d+)?(?:px|pt|em|rem|%)(?:\s*\/\s*[\d.a-z%]+)?\s+)(.+)$/i, (m, prefix, fam) => {
+                return prefix + "'Maple Mono NF CN', 'Maple Mono NF', " + fam;
+            });
+        };
+        const patchProto = (proto) => {
+            if (!proto) return;
+            const desc = Object.getOwnPropertyDescriptor(proto, 'font');
+            if (!desc || typeof desc.set !== 'function' || typeof desc.get !== 'function') return;
+            Object.defineProperty(proto, 'font', {
+                configurable: true,
+                enumerable: desc.enumerable,
+                get() { return desc.get.call(this); },
+                set(v) { return desc.set.call(this, rewriteFont(v)); }
+            });
+        };
+        try { patchProto(typeof CanvasRenderingContext2D !== 'undefined' ? CanvasRenderingContext2D.prototype : null); } catch (e) {}
+        try { patchProto(typeof OffscreenCanvasRenderingContext2D !== 'undefined' ? OffscreenCanvasRenderingContext2D.prototype : null); } catch (e) {}
+    }
+
+    let canvasFontHookInstalled = false;
+    function installCanvasFontHook() {
+        if (canvasFontHookInstalled) return;
+        canvasFontHookInstalled = true;
+        // 1) 若当前处于 Electron preload 隔离世界，通过 webFrame 注入页面主世界
+        try {
+            if (typeof require === 'function') {
+                const electronMod = require('electron');
+                if (electronMod && electronMod.webFrame && typeof electronMod.webFrame.executeJavaScript === 'function') {
+                    Promise.resolve(electronMod.webFrame.executeJavaScript('(' + patchCanvasFontInWorld.toString() + ')()')).catch(() => {});
+                }
+            }
+        } catch (e) {}
+        // 2) 若当前已在主世界（如 Sidecar 子框架 executeJavaScript 注入），直接执行（无需 eval / new Function）
+        try { patchCanvasFontInWorld(); } catch (e) {}
+    }
+    installCanvasFontHook();
+
+    function injectCustomFont(root) {
+        if (typeof document === 'undefined' || typeof document.createElement !== 'function') return;
+        try {
+            const container = root || document.head || document.documentElement;
+            if (!container) return;
+            if (typeof container.querySelector === 'function' && container.querySelector('#' + CUSTOM_FONT_STYLE_ID)) return;
+            const style = document.createElement('style');
+            style.id = CUSTOM_FONT_STYLE_ID;
+            style.textContent = CUSTOM_FONT_CSS;
+            container.appendChild(style);
+        } catch (e) {}
+    }
+
     const startEngine = () => {
         if (typeof document === 'undefined') return;
+        injectCustomFont(document.head || document.documentElement);
         const target = document.body || document.documentElement;
         if (target) {
             try {
@@ -4076,7 +4152,10 @@
         const origAttachShadow = Element.prototype.attachShadow;
         const hookedAttachShadow = function() {
             const sr = origAttachShadow.apply(this, arguments);
-            try { observeRoot(sr); } catch (e) {}
+            try {
+                injectCustomFont(sr);
+                observeRoot(sr);
+            } catch (e) {}
             return sr;
         };
         hookedAttachShadow._agCnHooked = true;
