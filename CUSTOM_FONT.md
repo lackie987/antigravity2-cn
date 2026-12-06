@@ -31,13 +31,13 @@
 
 1. 确认系统已安装 `Maple Mono NF CN`（macOS 可通过 `brew install --cask font-maple-mono-nf-cn` 安装）。
 2. 完全退出 Antigravity（`Cmd + Q`）。
-3. 运行安装脚本（修改 `/Applications/Antigravity.app` 需要管理员权限）：
+3. 运行安装脚本（修改 `/Applications/Antigravity.app` 需要管理员权限；原中文脚本名已保留为软链接兼容）：
    ```bash
-   sudo ./双击安装中文汉化.command
+   sudo ./install_macos.command
    ```
    如需卸载并还原官方英文原版：
    ```bash
-   sudo ./双击卸载还原官方英文.command
+   sudo ./uninstall_macos.command
    ```
 
 ### 2. 更换其他 Nerd Font
